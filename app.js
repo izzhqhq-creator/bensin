@@ -1,5 +1,5 @@
 const KEY='pemantauBensin';
-const blank=()=>({isi:[],servis:[],harga:{Pertalite:10000,Pertamax:0},interval:2000});
+const blank=()=>({isi:[],servis:[],harga:{Pertalite:10000,Pertamax:0},interval:2000,bulan:2});
 let D=blank();try{D=Object.assign(blank(),JSON.parse(localStorage.getItem(KEY))||{})}catch(e){}
 let tab=0;
 const $=i=>document.getElementById(i);
@@ -16,17 +16,23 @@ function konsumsi(){const out=[];let start=null,l=0;for(const x of sorted()){if(
 function bulanan(){const m={};for(const x of D.isi){const k=x.tgl.slice(0,7);m[k]=(m[k]||0)+x.total}return Object.entries(m).sort()}
 const points=()=>[...D.isi,...D.servis].sort((a,b)=>a.tgl.localeCompare(b.tgl)||a.km-b.km);
 const kmNow=()=>Math.max(0,...points().map(x=>x.km));
+// tambah n bulan; 31 Des + 2 bulan = akhir Februari
+function tambahBulan(s,n){const[y,m,d]=s.split('-').map(Number);return iso(new Date(y,m-1+n,Math.min(d,new Date(y,m+n,0).getDate())))}
+const selisih=(a,b)=>Math.round((new Date(b)-new Date(a))/864e5);
 function status(){const s=[...D.servis].sort((a,b)=>a.km-b.km).pop();if(!s)return null;
- const next=s.km+D.interval,sisa=next-kmNow(),p=points();let avg=0,est=null;
- if(p.length>1){const days=(new Date(last(p).tgl)-new Date(p[0].tgl))/864e5,d=Math.max(...p.map(x=>x.km))-Math.min(...p.map(x=>x.km));if(days>=1)avg=d/days}
- if(avg>0){const t=new Date();t.setDate(t.getDate()+Math.max(0,Math.floor(sisa/avg)));est=iso(t)}
- return{s,next,sisa,avg,est,cls:sisa<=0?'m':sisa<=600?'k':'h',txt:sisa<=0?'Lewat jadwal, segera service':sisa<=600?'Segera oli + service':'Aman'}}
+ const next=s.km+D.interval,sisa=next-kmNow(),p=points();let avg=0,estKm=null;
+ if(p.length>1){const days=selisih(p[0].tgl,last(p).tgl),d=Math.max(...p.map(x=>x.km))-p[0].km;if(days>=1)avg=d/days}
+ // perkiraan dihitung dari tanggal catatan terakhir, bukan dari hari ini
+ if(avg>0){const t=new Date(last(p).tgl+'T00:00');t.setDate(t.getDate()+Math.max(0,Math.floor(sisa/avg)));estKm=iso(t)}
+ const batas=tambahBulan(s.tgl,D.bulan),hari=selisih(today(),batas),pakaiKm=estKm!==null&&estKm<batas,jadwal=pakaiKm?estKm:batas;
+ const lewat=sisa<=0||hari<=0,dekat=sisa<=600||selisih(today(),jadwal)<=14;
+ return{s,next,sisa,avg,estKm,batas,hari,jadwal,sebab:pakaiKm?D.interval+' km':D.bulan+' bulan',cls:lewat?'m':dekat?'k':'h',txt:lewat?'Lewat jadwal, segera service':dekat?'Segera oli + service':'Aman'}}
 const row=(a,b)=>`<div class="r"><span>${a}</span><b>${b}</b></div>`;
 const card=(x,c='')=>`<section class="${c}">${x}</section>`;
 const field=(id,l,type,val='',extra='')=>`<label>${l}<input id="${id}" type="${type}" value="${val}" ${extra}></label>`;
 function ringkas(st){if(!st)return card('<h2>Jadwal service belum diisi</h2><p>Buka tab Service, lalu catat service terakhirmu.</p>','b');
- const pct=Math.min(100,Math.max(0,(D.interval-st.sisa)/D.interval*100));
- return card(`<h2>${st.txt}</h2><progress max="100" value="${pct}" style="width:100%"></progress>${row('Terakhir',num(st.s.km)+' km')}${row('Berikutnya',num(st.next)+' km')}${row('Sisa',num(st.sisa)+' km')}${row('Perkiraan tanggal',st.est?tgl(st.est):'Data belum cukup')}${st.avg?row('Rata-rata harian',num(st.avg)+' km'):''}`,st.cls)}
+ const total=selisih(st.s.tgl,st.batas),pct=Math.min(100,Math.max(0,(D.interval-st.sisa)/D.interval*100,(total-st.hari)/total*100));
+ return card(`<h2>${st.txt}</h2><progress max="100" value="${pct}" style="width:100%"></progress>${row('Service terakhir',tgl(st.s.tgl)+', '+num(st.s.km)+' km')}${row('Batas km',num(st.next)+' km (sisa '+num(st.sisa)+')')}${row('Batas waktu',tgl(st.batas)+' ('+(st.hari>0?st.hari+' hari lagi':'sudah tiba')+')')}${row('Km diperkirakan tercapai',st.estKm?tgl(st.estKm):'Data belum cukup')}${row('Jadwal service',tgl(st.jadwal)+', karena '+st.sebab)}${st.avg?row('Rata-rata harian',num(st.avg)+' km'):''}`,st.cls)}
 function chart(data,fmt){if(!data.length)return '<p>Belum ada data.</p>';const max=Math.max(...data.map(d=>d[1]));return '<div class="bars">'+data.map(([l,v])=>`<div><b>${fmt(v)}</b><i style="height:${v/max*100}px"></i>${l}</div>`).join('')+'</div>'}
 const bln=k=>new Date(k+'-01T00:00').toLocaleDateString('id-ID',{month:'short'});
 const views=[
@@ -37,10 +43,10 @@ const views=[
  field('hg','Harga per liter (Rp), ubah bila naik/turun','number',D.harga.Pertalite||'','oninput="hit()"')+field('tot','Total bayar (Rp)','number','','inputmode="numeric" oninput="hit()"')+
  `<label>Isi sampai penuh?<select id="pn"><option value="">Tidak penuh</option><option value="1">Penuh</option></select></label>`)+card(row('Liter','<span id="lt">0 L</span>'),'b')+'<button onclick="simpanIsi()">Simpan</button>'+
  card('<h2>Riwayat</h2>'+(sorted().reverse().map(x=>row(`${tgl(x.tgl)}, ${num(x.km)} km<br>${x.jenis}, ${rp(x.total)}${x.penuh?', penuh':''}`,`<button class="del" onclick="hapus('isi',${x.id})">Hapus</button>`)).join('')||'<p>Belum ada catatan.</p>')),
-()=>{const st=status();return `<h1>Oli dan service</h1>`+ringkas(st)+(st&&st.est?'<button class="alt" onclick="kalender()">Tambah ke Kalender HP</button>':'')+
+()=>{const st=status();return `<h1>Oli dan service</h1>`+ringkas(st)+(st?'<button class="alt" onclick="kalender()">Tambah ke Kalender HP</button>':'')+
  card('<h2>Catat ganti oli + service</h2>'+field('st','Tanggal','date',today())+field('skm','Kilometer','number','','inputmode="numeric"')+'<button onclick="simpanServis()">Simpan service</button>')+
  card('<h2>Riwayat</h2>'+([...D.servis].sort((a,b)=>b.km-a.km).map(x=>row(`${tgl(x.tgl)}, ${num(x.km)} km`,`<button class="del" onclick="hapus('servis',${x.id})">Hapus</button>`)).join('')||'<p>Belum ada catatan.</p>'))+
- card(field('iv','Jarak antar service (km)','number',D.interval)+'<button class="alt" onclick="ubahInterval()">Simpan jarak</button>')},
+ card(field('iv','Jarak antar service (km)','number',D.interval)+field('bl','Jarak waktu antar service (bulan)','number',D.bulan)+'<button class="alt" onclick="ubahInterval()">Simpan jadwal</button>')},
 ()=>{const k=konsumsi().slice(-6),n=k.length;let tren='Butuh minimal 3x isi penuh untuk membaca tren.';
  if(n>1){const d=k[n-1].v-k[n-2].v;tren=`Terakhir ${d>=0?'lebih irit':'lebih boros'} ${num(Math.abs(d),1)} km/L dari sebelumnya.`}
  return '<h1>Analisis</h1>'+card('<h2>Konsumsi (km/L)</h2>'+chart(k.map(x=>[tgl(x.tgl).replace(/ \d{4}$/,''),x.v]),v=>num(v,1))+`<p>${tren}</p>`)+card('<h2>Pengeluaran per bulan</h2>'+chart(bulanan().slice(-6).map(([a,b])=>[bln(a),b]),v=>num(v/1000)+'rb'))+
@@ -56,15 +62,15 @@ function simpanIsi(){const t=$('t').value,km=+$('km').value,h=+$('hg').value,tot
  const e=cek(t,km)||((h>0&&tot>0)?'':'Isi harga per liter dan total bayar.');if(e)return alert(e);
  D.harga[j]=h;D.isi.push({id:Date.now(),tgl:t,km,jenis:j,harga:h,total:tot,penuh:!!$('pn').value});save();go(0)}
 function simpanServis(){const t=$('st').value,km=+$('skm').value,e=cek(t,km);if(e)return alert(e);D.servis.push({id:Date.now(),tgl:t,km});save();render()}
-function ubahInterval(){const v=+$('iv').value;if(!(v>0))return alert('Isi jarak lebih dari 0.');D.interval=v;save();render()}
+function ubahInterval(){const v=+$('iv').value,b=+$('bl').value;if(!(v>0&&Number.isInteger(b)&&b>0))return alert('Isi km lebih dari 0 dan bulan berupa angka bulat.');D.interval=v;D.bulan=b;save();render()}
 function hapus(k,id){if(!confirm('Hapus catatan ini?'))return;D[k]=D[k].filter(x=>x.id!==id);save();render()}
-function kalender(){const s=status(),a=s.est.replace(/-/g,''),b=new Date(s.est+'T00:00');b.setDate(b.getDate()+1);
- open('https://calendar.google.com/calendar/render?action=TEMPLATE&text='+encodeURIComponent('Ganti oli + service motor')+'&dates='+a+'/'+iso(b).replace(/-/g,'')+'&details='+encodeURIComponent('Target '+s.next+' km'))}
+function kalender(){const s=status(),a=s.jadwal.replace(/-/g,''),b=new Date(s.jadwal+'T00:00');b.setDate(b.getDate()+1);
+ open('https://calendar.google.com/calendar/render?action=TEMPLATE&text='+encodeURIComponent('Ganti oli + service motor')+'&dates='+a+'/'+iso(b).replace(/-/g,'')+'&details='+encodeURIComponent('Batas '+s.next+' km atau '+tgl(s.batas)))}
 function unduh(nama,isi,tipe){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([isi],{type:tipe}));a.download=nama;a.click()}
 function csv(){const r=[['Jenis catatan','Tanggal','Km','Bensin','Harga/L','Total','Liter','Penuh'],...sorted().map(x=>['Isi bensin',x.tgl,x.km,x.jenis,x.harga,x.total,(x.total/x.harga).toFixed(2).replace('.',','),x.penuh?'Ya':'Tidak']),...D.servis.map(x=>['Service',x.tgl,x.km])];unduh('bensin-'+today()+'.csv','\ufeff'+r.map(a=>a.join(';')).join('\n'),'text/csv')}
 function backup(){unduh('cadangan-bensin-'+today()+'.json',JSON.stringify(D),'application/json')}
 async function pulih(el){try{const x=JSON.parse(await el.files[0].text());const ok=a=>Number.isFinite(a.id)&&Number.isFinite(a.km)&&/^\d{4}-\d\d-\d\d$/.test(a.tgl);
  if(!x.isi.every(a=>ok(a)&&a.harga>0&&Number.isFinite(a.total)&&['Pertalite','Pertamax'].includes(a.jenis))||!x.servis.every(ok)||!(x.interval>0))throw 0;
- if(!confirm('Ganti semua data dengan isi cadangan?'))return;D={isi:x.isi,servis:x.servis,harga:{Pertalite:+x.harga.Pertalite||0,Pertamax:+x.harga.Pertamax||0},interval:+x.interval};save();go(0)}catch(e){alert('File cadangan tidak valid.')}}
+ if(!confirm('Ganti semua data dengan isi cadangan?'))return;D={isi:x.isi,servis:x.servis,harga:{Pertalite:+x.harga.Pertalite||0,Pertamax:+x.harga.Pertamax||0},interval:+x.interval,bulan:Number.isInteger(x.bulan)&&x.bulan>0?x.bulan:2};save();go(0)}catch(e){alert('File cadangan tidak valid.')}}
 if(typeof navigator!=='undefined'&&'serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
 render();
